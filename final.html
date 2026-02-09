@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bingo Químico Pro - Versión Final 🧪</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Fredoka+One&family=Inter:wght@400;700;900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #0f172a; color: white; overflow-x: hidden; }
+        
+        /* Bombo de la bola */
+        .bombo-bola {
+            width: 240px; height: 240px;
+            background: radial-gradient(circle at 30% 30%, #10b981, #064e3b);
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: inset -15px -15px 30px rgba(0,0,0,0.6), 0 15px 40px rgba(0,0,0,0.5);
+            border: 6px solid #059669;
+            margin: 0 auto; padding: 25px; text-align: center;
+        }
+
+        /* Paneles laterales */
+        .side-panel {
+            position: fixed; top: 0; height: 100%;
+            background: #1e293b; transition: 0.4s cubic-bezier(0.4, 0, 0.2, 1); z-index: 100;
+            border-color: #334155; padding: 20px;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+        }
+        #side-history { width: 320px; right: -320px; border-left-width: 2px; }
+        #side-history.open { right: 0; }
+        #side-map { width: 420px; left: -425px; border-right-width: 2px; }
+        #side-map.open { left: 0; }
+
+        /* Grillas */
+        .periodic-grid { 
+            display: grid; grid-template-columns: repeat(18, 1fr); 
+            gap: 2px; background: #0f172a; padding: 5px; border-radius: 8px;
+        }
+        .cell-muda {
+            aspect-ratio: 1/1; border: 1px solid #334155;
+            background: #0f172a; display: flex; align-items: center;
+            justify-content: center; font-size: 11px; font-weight: 900;
+            color: #10b981; transition: 0.3s;
+        }
+        .cell-selector {
+            aspect-ratio: 1/1; border: 1px solid #334155; cursor: pointer;
+            font-size: 9px; display: flex; align-items: center; justify-content: center;
+        }
+        .cell-selector.selected { background: #10b981 !important; color: #064e3b; font-weight: bold; }
+
+        /* Animaciones */
+        @keyframes blink-red { 0%, 100% { background: #ef4444; } 50% { background: #450a0a; } }
+        .target-blink { animation: blink-red 0.8s infinite; cursor: pointer !important; border: 2px solid white !important; }
+
+        .bola-historial {
+            width: 50px; height: 50px; border-radius: 50%;
+            background: radial-gradient(circle at 30% 30%, #334155, #0f172a);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 14px; font-weight: bold; border: 2px solid #475569;
+        }
+    </style>
+</head>
+<body class="p-4">
+
+    <div id="p-config" class="max-w-[1100px] mx-auto">
+        <div class="text-center py-6">
+            <h1 style="font-family: 'Fredoka One';" class="text-5xl text-emerald-400 mb-2">BINGO QUÍMICO</h1>
+            <p class="text-slate-400 text-xs tracking-[0.3em] uppercase">Selecciona los elementos para el juego</p>
+        </div>
+
+        <div class="flex flex-wrap justify-center gap-4 mb-6">
+            <button onclick="seleccionarTodo(true)" class="bg-slate-700 px-4 py-2 rounded-lg text-xs font-bold uppercase hover:bg-slate-600">Marcar Todos</button>
+            <button onclick="seleccionarTodo(false)" class="bg-red-900/40 text-red-400 px-4 py-2 rounded-lg text-xs font-bold uppercase hover:bg-red-900/60">Limpiar</button>
+            <button onclick="generarPDF24()" class="bg-amber-600 text-white px-6 py-2 rounded-lg text-xs font-bold shadow-lg hover:bg-amber-500">📄 GENERAR 24 CARTONES (PDF)</button>
+        </div>
+
+        <div id="grid-selector" class="periodic-grid shadow-2xl overflow-x-auto"></div>
+
+        <div class="mt-12 text-center pb-20">
+            <button onclick="iniciarJuego()" class="bg-emerald-500 text-slate-950 px-20 py-5 rounded-2xl font-black text-2xl shadow-xl uppercase transition-transform hover:scale-105">
+                EMPEZAR JUEGO (<span id="count-ui">0</span>)
+            </button>
+        </div>
+    </div>
+
+    <div id="p-juego" class="hidden max-w-4xl mx-auto pt-4">
+        <div class="flex justify-between gap-4 mb-8">
+            <button onclick="togglePanel('side-map')" class="flex-1 bg-purple-600 hover:bg-purple-500 py-4 rounded-2xl text-sm font-black shadow-lg uppercase transition-all">🔍 Abrir Mapa</button>
+            <button onclick="togglePanel('side-history')" class="flex-1 bg-blue-600 hover:bg-blue-500 py-4 rounded-2xl text-sm font-black shadow-lg uppercase transition-all">📋 Registro</button>
+        </div>
+
+        <div class="bg-slate-900 p-10 rounded-[3rem] border border-slate-800 text-center shadow-2xl mb-8">
+            <div class="bombo-bola mb-8">
+                <span id="txt-bola" class="text-white text-3xl font-black leading-tight uppercase">?</span>
+            </div>
+            <button id="btn-sacar" onclick="sacarBola()" class="w-full bg-emerald-500 text-slate-950 py-6 rounded-3xl font-black text-4xl shadow-lg active:scale-95 transition-all">SACAR BOLA</button>
+        </div>
+
+        <div id="cont-pistas" class="grid gap-4 hidden">
+            <div class="bg-slate-900 p-3 rounded-2xl border border-slate-800 text-center">
+                <button onclick="revelar('p1')" class="text-blue-400 font-bold uppercase text-xs hover:text-blue-300">Pista 1: Ubicación</button>
+                <p id="p1" class="hidden text-3xl font-black pt-2 text-blue-100"></p>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-2xl border border-slate-800 text-center">
+                <button onclick="revelar('p2')" class="text-amber-400 font-bold uppercase text-xs hover:text-amber-300">Pista 2: Etimología</button>
+                <p id="p2" class="hidden text-lg italic pt-2 text-amber-100 px-4"></p>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-2xl border border-slate-800 text-center">
+                <button onclick="revelar('p3')" class="text-purple-400 font-bold uppercase text-xs hover:text-purple-300">Pista 3: Nº Atómico</button>
+                <p id="p3" class="hidden text-5xl font-black pt-2 text-purple-100"></p>
+            </div>
+        </div>
+
+        <button onclick="cantarBingo()" class="w-full mt-10 bg-yellow-500 text-black font-black py-6 rounded-3xl text-3xl shadow-xl hover:bg-yellow-400">¡BINGO!</button>
+    </div>
+
+    <div id="side-map" class="side-panel">
+        <div class="flex justify-between items-center mb-6">
+            <h3 class="font-black text-purple-400 uppercase tracking-widest">Mapa Periódico</h3>
+            <button onclick="togglePanel('side-map')" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div id="mapa-pos" class="periodic-grid" style="font-size: 8px;"></div>
+    </div>
+
+    <div id="side-history" class="side-panel">
+        <div class="flex justify-between items-center mb-6">
+            <h3 class="font-black text-blue-400 uppercase tracking-widest">Registro</h3>
+            <button onclick="togglePanel('side-history')" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div id="historial-lista" class="grid grid-cols-4 gap-3 overflow-y-auto max-h-[85vh]"></div>
+    </div>
+
+    <script>
+        // --- SONIDO ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(type) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            const now = audioCtx.currentTime;
+            if(type === 'pop') {
+                osc.frequency.setValueAtTime(400, now); osc.frequency.exponentialRampToValueAtTime(10, now + 0.1);
+                gain.gain.setValueAtTime(0.3, now); osc.start(); osc.stop(now + 0.1);
+            } else if(type === 'spin') {
+                osc.type = 'square'; osc.frequency.setValueAtTime(150, now);
+                gain.gain.setValueAtTime(0.05, now); osc.start(); osc.stop(now + 0.05);
+            } else if(type === 'win') {
+                [440, 554, 659, 880].forEach((f, i) => {
+                    const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+                    o.connect(g); g.connect(audioCtx.destination);
+                    o.frequency.setValueAtTime(f, now + i*0.1); g.gain.setValueAtTime(0.1, now + i*0.1);
+                    o.start(now + i*0.1); o.stop(now + i*0.1 + 0.4);
+                });
+            }
+        }
+
+        // --- DATOS COMPLETOS (118) ---
+        const ELEMENTOS = [
+            {z:1, s:"H", n:"Hidrógeno", g:1, p:1, e:"Generador de agua"},
+            {z:2, s:"He", n:"Helio", g:18, p:1, e:"Del griego 'helios' (Sol)"},
+            {z:3, s:"Li", n:"Litio", g:1, p:2, e:"Del griego 'lithos' (piedra)"},
+            {z:4, s:"Be", n:"Berilio", g:2, p:2, e:"Del latín 'beryllus'"},
+            {z:5, s:"B", n:"Boro", g:13, p:2, e:"Del árabe 'bawraq'"},
+            {z:6, s:"C", n:"Carbono", g:14, p:2, e:"Del latín 'carbo' (carbón)"},
+            {z:7, s:"N", n:"Nitrógeno", g:15, p:2, e:"Generador de nitra (salitre)"},
+            {z:8, s:"O", n:"Oxígeno", g:16, p:2, e:"Del griego 'oxos' (ácido)"},
+            {z:9, s:"F", n:"Flúor", g:17, p:2, e:"Del latín 'fluere' (fluir)"},
+            {z:10, s:"Ne", n:"Neón", g:18, p:2, e:"Del griego 'neos' (nuevo)"},
+            {z:11, s:"Na", n:"Sodio", g:1, p:3, e:"Del latín 'natrium'"},
+            {z:12, s:"Mg", n:"Magnesio", g:2, p:3, e:"De Magnesia (Grecia)"},
+            {z:13, s:"Al", n:"Aluminio", g:13, p:3, e:"Del latín 'alumen'"},
+            {z:14, s:"Si", n:"Silicio", g:14, p:3, e:"Del latín 'silex' (pedernal)"},
+            {z:15, s:"P", n:"Fósforo", g:15, p:3, e:"Portador de luz"},
+            {z:16, s:"S", n:"Azufre", g:16, p:3, e:"Del latín 'sulphur'"},
+            {z:17, s:"Cl", n:"Cloro", g:17, p:3, e:"Del griego 'chloros' (verde)"},
+            {z:18, s:"Ar", n:"Argón", g:18, p:3, e:"Inerte o inactivo"},
+            {z:19, s:"K", n:"Potasio", g:1, p:4, e:"Del alemán 'pott asche'"},
+            {z:20, s:"Ca", n:"Calcio", g:2, p:4, e:"Del latín 'calx' (cal)"},
+            {z:21, s:"Sc", n:"Escandio", g:3, p:4, e:"De Escandinavia"},
+            {z:22, s:"Ti", n:"Titanio", g:4, p:4, e:"En honor a los Titanes"},
+            {z:23, s:"V", n:"Vanadio", g:5, p:4, e:"Diosa Vanadis"},
+            {z:24, s:"Cr", n:"Cromo", g:6, p:4, e:"Del griego 'chroma' (color)"},
+            {z:25, s:"Mn", n:"Manganeso", g:7, p:4, e:"De Magnesia (Grecia)"},
+            {z:26, s:"Fe", n:"Hierro", g:8, p:4, e:"Del latín 'ferrum'"},
+            {z:27, s:"Co", n:"Cobalto", g:9, p:4, e:"Del alemán 'kobold' (espíritu)"},
+            {z:28, s:"Ni", n:"Níquel", g:10, p:4, e:"Del alemán 'kupfernickel'"},
+            {z:29, s:"Cu", n:"Cobre", g:11, p:4, e:"De la isla de Chipre"},
+            {z:30, s:"Zn", n:"Cinc", g:12, p:4, e:"Del alemán 'Zink' (púa)"},
+            {z:31, s:"Ga", n:"Galio", g:13, p:4, e:"Del latín 'Gallia' (Francia)"},
+            {z:32, s:"Ge", n:"Germanio", g:14, p:4, e:"Del latín 'Germania' (Alemania)"},
+            {z:33, s:"As", n:"Arsénico", g:15, p:4, e:"Persa 'zarnik' (oro)"},
+            {z:34, s:"Se", n:"Selenio", g:16, p:4, e:"Del griego 'selene' (Luna)"},
+            {z:35, s:"Br", n:"Bromo", g:17, p:4, e:"Del griego 'bromos' (hedor)"},
+            {z:36, s:"Kr", n:"Criptón", g:18, p:4, e:"Del griego 'kryptos' (oculto)"},
+            {z:37, s:"Rb", n:"Rubidio", g:1, p:5, e:"Del latín 'rubidus' (rojo)"},
+            {z:38, s:"Sr", n:"Estroncio", g:2, p:5, e:"Aldea de Strontian (Escocia)"},
+            {z:39, s:"Y", n:"Itrio", g:3, p:5, e:"De Ytterby (Suecia)"},
+            {z:40, s:"Zr", n:"Circonio", g:4, p:5, e:"Persa 'zargun' (color de oro)"},
+            {z:41, s:"Nb", n:"Niobio", g:5, p:5, e:"Níobe, hija de Tántalo"},
+            {z:42, s:"Mo", n:"Molibdeno", g:6, p:5, e:"Del griego 'molybdos' (plomo)"},
+            {z:43, s:"Tc", n:"Tecnecio", g:7, p:5, e:"Del griego 'technetos' (artificial)"},
+            {z:44, s:"Ru", n:"Rutenio", g:8, p:5, e:"Del latín 'Ruthenia' (Rusia)"},
+            {z:45, s:"Rh", n:"Rodio", g:9, p:5, e:"Del griego 'rhodon' (rosa)"},
+            {z:46, s:"Pd", n:"Paladio", g:10, p:5, e:"Asteroide Pallas"},
+            {z:47, s:"Ag", n:"Plata", g:11, p:5, e:"Del latín 'argentum'"},
+            {z:48, s:"Cd", n:"Cadmio", g:12, p:5, e:"Del griego 'kadmeia'"},
+            {z:49, s:"In", n:"Indio", g:13, p:5, e:"Por su color índigo"},
+            {z:50, s:"Sn", n:"Estaño", g:14, p:5, e:"Del latín 'stannum'"},
+            {z:51, s:"Sb", n:"Antimonio", g:15, p:5, e:"Del latín 'antimonium'"},
+            {z:52, s:"Te", n:"Telurio", g:16, p:5, e:"Del latín 'Tellus' (Tierra)"},
+            {z:53, s:"I", n:"Yodo", g:17, p:5, e:"Del griego 'iodes' (violeta)"},
+            {z:54, s:"Xe", n:"Xenón", g:18, p:5, e:"Del griego 'xenos' (extraño)"},
+            {z:55, s:"Cs", n:"Cesio", g:1, p:6, e:"Azul celeste"},
+            {z:56, s:"Ba", n:"Bario", g:2, p:6, e:"Del griego 'barys' (pesado)"},
+            {z:57, s:"La", n:"Lantano", g:3, p:6, e:"Del griego 'lanthanein' (oculto)"},
+            {z:58, s:"Ce", n:"Cerio", g:3, p:6, e:"Asteroide Ceres"},
+            {z:59, s:"Pr", n:"Praseodimio", g:3, p:6, e:"Gemelo verde"},
+            {z:60, s:"Nd", n:"Neodimio", g:3, p:6, e:"Nuevo gemelo"},
+            {z:61, s:"Pm", n:"Prometio", g:3, p:6, e:"Titán Prometeo"},
+            {z:62, s:"Sm", n:"Samario", g:3, p:6, e:"Coronel Samarsky"},
+            {z:63, s:"Eu", n:"Europio", g:3, p:6, e:"En honor a Europa"},
+            {z:64, s:"Gd", n:"Gadolinio", g:3, p:6, e:"Johan Gadolin"},
+            {z:65, s:"Tb", n:"Terbio", g:3, p:6, e:"Ytterby (Suecia)"},
+            {z:66, s:"Dy", n:"Disprosio", g:3, p:6, e:"Difícil de alcanzar"},
+            {z:67, s:"Ho", n:"Holmio", g:3, p:6, e:"Estocolmo (Holmia)"},
+            {z:68, s:"Er", n:"Erbio", g:3, p:6, e:"Ytterby (Suecia)"},
+            {z:69, s:"Tm", n:"Tulio", g:3, p:6, e:"Tierra de Thule"},
+            {z:70, s:"Yb", n:"Iterbio", g:3, p:6, e:"Ytterby (Suecia)"},
+            {z:71, s:"Lu", n:"Lutecio", g:3, p:6, e:"París (Lutetia)"},
+            {z:72, s:"Hf", n:"Hafnio", g:4, p:6, e:"Copenhague (Hafnia)"},
+            {z:73, s:"Ta", n:"Tántalo", g:5, p:6, e:"Rey Tántalo"},
+            {z:74, s:"W", n:"Wolframio", g:6, p:6, e:"Mucosidad de lobo"},
+            {z:75, s:"Re", n:"Renio", g:7, p:6, e:"Río Rin (Rhenus)"},
+            {z:76, s:"Os", n:"Osmio", g:8, p:6, e:"Del griego 'osme' (olor)"},
+            {z:77, s:"Ir", n:"Iridio", g:9, p:6, e:"Arco iris (Iris)"},
+            {z:78, s:"Pt", n:"Platino", g:10, p:6, e:"Plata de baja calidad"},
+            {z:79, s:"Au", n:"Oro", g:11, p:6, e:"Brillante (Aurum)"},
+            {z:80, s:"Hg", n:"Mercurio", g:12, p:6, e:"Dios Mercurio"},
+            {z:81, s:"Tl", n:"Talio", g:13, p:6, e:"Rama verde (thallos)"},
+            {z:82, s:"Pb", n:"Plomo", g:14, p:6, e:"Del latín 'plumbum'"},
+            {z:83, s:"Bi", n:"Bismuto", g:15, p:6, e:"Extraer furtivamente"},
+            {z:84, s:"Po", n:"Polonio", g:16, p:6, e:"En memoria de Polonia"},
+            {z:85, s:"At", n:"Astato", g:17, p:6, e:"Del griego 'astatos' (inestable)"},
+            {z:86, s:"Rn", n:"Radón", g:18, p:6, e:"Derivado del Radio"},
+            {z:87, s:"Fr", n:"Francio", g:1, p:7, e:"En honor a Francia"},
+            {z:88, s:"Ra", n:"Radio", g:2, p:7, e:"Del latín 'radius' (rayo)"},
+            {z:89, s:"Ac", n:"Actinio", g:3, p:7, e:"Rayo de luz"},
+            {z:90, s:"Th", n:"Torio", g:3, p:7, e:"Dios Thor"},
+            {z:91, s:"Pa", n:"Protactinio", g:3, p:7, e:"Progenitor del actinio"},
+            {z:92, s:"U", n:"Uranio", g:3, p:7, e:"Planeta Urano"},
+            {z:93, s:"Np", n:"Neptunio", g:3, p:7, e:"Planeta Neptuno"},
+            {z:94, s:"Pu", n:"Plutonio", g:3, p:7, e:"Planeta Plutón"},
+            {z:95, s:"Am", n:"Americio", g:3, p:7, e:"De América"},
+            {z:96, s:"Cm", n:"Curio", g:3, p:7, e:"En honor a los Curie"},
+            {z:97, s:"Bk", n:"Berkelio", g:3, p:7, e:"Ciudad de Berkeley"},
+            {z:98, s:"Cf", n:"Californio", g:3, p:7, e:"California"},
+            {z:99, s:"Es", n:"Einstenio", g:3, p:7, e:"Albert Einstein"},
+            {z:100, s:"Fm", n:"Fermio", g:3, p:7, e:"Enrico Fermi"},
+            {z:101, s:"Md", n:"Mendelevio", g:3, p:7, e:"Dmitri Mendeléyev"},
+            {z:102, s:"No", n:"Nobelio", g:3, p:7, e:"Alfred Nobel"},
+            {z:103, s:"Lr", n:"Lawrencio", g:3, p:7, e:"Ernest Lawrence"},
+            {z:104, s:"Rf", n:"Rutherfordio", g:4, p:7, e:"Ernest Rutherford"},
+            {z:105, s:"Db", n:"Dubnio", g:5, p:7, e:"Dubná (Rusia)"},
+            {z:106, s:"Sg", n:"Seaborgio", g:6, p:7, e:"Glenn Seaborg"},
+            {z:107, s:"Bh", n:"Bohrio", g:7, p:7, e:"Niels Bohr"},
+            {z:108, s:"Hs", n:"Hassio", g:8, p:7, e:"Región de Hesse"},
+            {z:109, s:"Mt", n:"Meitnerio", g:9, p:7, e:"Lisa Meitner"},
+            {z:110, s:"Ds", n:"Darmstadtio", g:10, p:7, e:"Darmstadt (Alemania)"},
+            {z:111, s:"Rg", n:"Roentgenio", g:11, p:7, e:"Wilhelm Röntgen"},
+            {z:112, s:"Cn", n:"Copernicio", g:12, p:7, e:"Nicolás Copérnico"},
+            {z:113, s:"Nh", n:"Nihonio", g:13, p:7, e:"Nihon (Japón)"},
+            {z:114, s:"Fl", n:"Flerovio", g:14, p:7, e:"Gueorgui Fliórov"},
+            {z:115, s:"Mc", n:"Moscovio", g:15, p:7, e:"Moscú (Rusia)"},
+            {z:116, s:"Lv", n:"Livermorio", g:16, p:7, e:"Livermore Lab"},
+            {z:117, s:"Ts", n:"Teneso", g:17, p:7, e:"Tennessee (EE. UU.)"},
+            {z:118, s:"Og", n:"Oganesón", g:18, p:7, e:"Yuri Oganesián"}
+        ];
+
+        // --- LÓGICA JUEGO ---
+        let seleccionados = new Set(), sacados = [], actual = null;
+
+        function init() {
+            const gs = document.getElementById('grid-selector'), mp = document.getElementById('mapa-pos');
+            for(let r=1; r<=10; r++) {
+                for(let c=1; c<=18; c++) {
+                    const el = ELEMENTOS.find(e => {
+                        if (e.z >= 57 && e.z <= 71) return r === 9 && c === (e.z - 57 + 4);
+                        if (e.z >= 89 && e.z <= 103) return r === 10 && c === (e.z - 89 + 4);
+                        if (e.z === 1) return r === 1 && c === 1;
+                        if (e.z === 2) return r === 1 && c === 18;
+                        return e.p === r && e.g === c;
+                    });
+                    const d = document.createElement('div');
+                    if(el) {
+                        d.className = "cell-selector"; d.id = `sel-${el.z}`; d.innerText = el.s;
+                        d.onclick = () => { 
+                            playSound('pop'); 
+                            if(seleccionados.has(el)) { seleccionados.delete(el); d.classList.remove('selected'); } 
+                            else { seleccionados.add(el); d.classList.add('selected'); } 
+                            document.getElementById('count-ui').innerText = seleccionados.size; 
+                        };
+                        const m = document.createElement('div'); m.className = "cell-muda"; m.id = `map-${el.z}`;
+                        m.onclick = function() { 
+                            if(this.classList.contains('target-blink')) { 
+                                playSound('pop'); this.innerText = el.s; this.classList.remove('target-blink'); this.style.background = "#064e3b"; 
+                            } 
+                        };
+                        mp.appendChild(m);
+                    } else { 
+                        d.className = "invisible"; mp.appendChild(document.createElement('div')); 
+                    }
+                    gs.appendChild(d);
+                }
+            }
+        }
+
+        function seleccionarTodo(v) { 
+            playSound('pop'); 
+            ELEMENTOS.forEach(e => { 
+                const ui = document.getElementById(`sel-${e.z}`); 
+                if(ui) { 
+                    if(v) { seleccionados.add(e); ui.classList.add('selected'); } 
+                    else { seleccionados.delete(e); ui.classList.remove('selected'); } 
+                } 
+            }); 
+            document.getElementById('count-ui').innerText = seleccionados.size; 
+        }
+
+        function iniciarJuego() { 
+            if(seleccionados.size < 1) return alert("Selecciona elementos"); 
+            audioCtx.resume(); 
+            document.getElementById('p-config').classList.add('hidden'); 
+            document.getElementById('p-juego').classList.remove('hidden'); 
+        }
+
+        function sacarBola() {
+            const d = Array.from(seleccionados).filter(e => !sacados.includes(e));
+            if(d.length === 0) return alert("¡BOMBO VACÍO!");
+            document.querySelectorAll('.target-blink').forEach(e => e.classList.remove('target-blink'));
+            ["p1","p2","p3"].forEach(id => document.getElementById(id).classList.add('hidden'));
+            let i = 0; const b = document.getElementById('btn-sacar'); b.disabled = true;
+            const t = setInterval(() => {
+                playSound('spin'); document.getElementById('txt-bola').innerText = ELEMENTOS[Math.floor(Math.random()*118)].n;
+                if(i++ > 15) {
+                    clearInterval(t); b.disabled = false; actual = d[Math.floor(Math.random() * d.length)]; sacados.push(actual);
+                    playSound('pop'); document.getElementById('txt-bola').innerText = actual.n; 
+                    document.getElementById('cont-pistas').classList.remove('hidden');
+                    document.getElementById('p1').innerText = `G ${actual.g} | P ${actual.p}`; 
+                    document.getElementById('p2').innerText = actual.e; 
+                    document.getElementById('p3').innerText = actual.z;
+                    document.getElementById(`map-${actual.z}`).classList.add('target-blink');
+                    const h = document.getElementById('historial-lista'), bl = document.createElement('div'); 
+                    bl.className = "bola-historial"; bl.innerText = actual.s; h.prepend(bl);
+                }
+            }, 60);
+        }
+
+        function cantarBingo() { playSound('win'); confetti({particleCount:400, spread:100, origin:{y:0.7}}); }
+        function togglePanel(id) { playSound('pop'); document.getElementById(id).classList.toggle('open'); }
+        function revelar(id) { playSound('pop'); document.getElementById(id).classList.toggle('hidden'); }
+
+        // --- FUNCIÓN CORREGIDA DE GENERAR PDF ---
+        function generarPDF24() {
+            const pool = Array.from(seleccionados);
+            if(pool.length < 15) return alert("Selecciona al menos 15 elementos para generar cartones.");
+            
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF('p', 'mm', 'a4');
+            
+            for(let i=0; i<24; i++) {
+                // Añadir página cada 6 cartones
+                if(i > 0 && i % 6 === 0) doc.addPage();
+                
+                // Calcular posición (2 columnas x 3 filas por página)
+                const col = i % 2;
+                const row = Math.floor((i % 6) / 2);
+                const x = 10 + col * 95;
+                const y = 10 + row * 45;
+
+                // Dibujar marco del cartón
+                doc.setDrawColor(0);
+                doc.rect(x, y, 90, 40);
+                doc.setFontSize(8);
+                doc.setFont(undefined, 'bold');
+                doc.text(`BINGO QUÍMICO - Nº ${i+1}`, x + 45, y + 5, {align: 'center'});
+
+                // Mezclar elementos para este cartón
+                const cartonItems = [...pool].sort(() => 0.5 - Math.random()).slice(0, 15);
+                
+                // Dibujar grilla 3x9
+                for(let r=0; r<3; r++) {
+                    // Seleccionar 5 huecos al azar en cada fila para poner elementos
+                    const slots = [0,1,2,3,4,5,6,7,8].sort(() => 0.5 - Math.random()).slice(0, 5).sort();
+                    
+                    for(let c=0; c<9; c++) {
+                        const cellX = x + c * 10;
+                        const cellY = y + 7 + r * 10;
+                        doc.rect(cellX, cellY, 10, 10);
+
+                        if(slots.includes(c)) {
+                            const el = cartonItems.pop();
+                            if(el) {
+                                doc.setFontSize(14);
+                                doc.text(el.s, cellX + 5, cellY + 7, {align: 'center'});
+                            }
+                        } else {
+                            // Celda sombreada
+                            doc.setFillColor(220);
+                            doc.rect(cellX, cellY, 10, 10, 'F');
+                        }
+                    }
+                }
+            }
+            doc.save("Cartones_Bingo_Quimico.pdf");
+        }
+
+        init();
+    </script>
+</body>
+</html>
